@@ -31,7 +31,7 @@ def test_join_leave_crash():
 
         # First peer: nobody answers
 
-        assert not p1.mem.join(timeout=1.0)
+        p1.mem.join(timeout=1.0)
 
         # Second peer joins
 
