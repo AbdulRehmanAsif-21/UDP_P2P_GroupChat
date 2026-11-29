@@ -11,6 +11,7 @@ sys.path.insert(
 import protocol as P
 from reliable import ReliableTransport
 from membership import Membership
+from chat import Chat
 
 
 def wait_until(condition, timeout):
