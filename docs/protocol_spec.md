@@ -24,23 +24,25 @@ All multi-byte header fields use network byte order (big-endian).
 
 ## 3. Message Types
 
-| Message | Value | Purpose |
-|---|---:|---|
-| JOIN | 0x01 | Peer joins the network |
-| JOIN_ACK | 0x02 | Join acknowledgement |
-| HEARTBEAT | 0x03 | Peer liveness check |
-| LEAVE | 0x04 | Peer leaves the network |
-| CHAT | 0x10 | Group chat message |
-| CHAT_PRIVATE | 0x11 | Private chat message |
-| FILE_ANNOUNCE | 0x20 | Announce a shared file |
-| FILE_LIST | 0x21 | Request or provide file listings |
-| STORE_CHUNK | 0x22 | Store a file chunk |
-| CHUNK_STORED | 0x23 | Confirm chunk storage |
-| CHUNK_REQUEST | 0x24 | Request a file chunk |
-| CHUNK_DATA | 0x25 | Transfer file chunk data |
-| CHUNK_ERROR | 0x26 | Report a chunk error |
-| LOCATION_UPDATE | 0x27 | Update chunk locations |
-| ACK | 0xFE | Acknowledge reliable packet |
+| Value | Message | Blob | Payload |
+|---|---|---|---|
+| 0x01 | JOIN | No | Peer joins the network |
+| 0x02 | JOIN_ACK | No | Join acknowledgement |
+| 0x03 | HEARTBEAT | No | Peer liveness check |
+| 0x04 | LEAVE | No | Peer leaves the network |
+| 0x10 | CHAT | No | Group chat message |
+| 0x11 | CHAT_PRIVATE | No | Private chat message |
+| 0x20 | FILE_ANNOUNCE | Yes | Announce a shared file |
+| 0x21 | FILE_LIST | Yes | Request or provide file listings |
+| 0x22 | STORE_CHUNK | No | Store a file chunk |
+| 0x23 | CHUNK_STORED | No | Confirm chunk storage |
+| 0x24 | CHUNK_REQUEST | No | Request a file chunk |
+| 0x25 | CHUNK_DATA | Yes | Transfer file chunk data |
+| 0x26 | CHUNK_ERROR | No | Report a chunk error |
+| 0x27 | LOCATION_UPDATE | No | Update chunk locations |
+| 0xFE | ACK | No | Acknowledge reliable packet |
+
+Blob = a message larger than 1024 bytes, sent as consecutive packets on one stream, FIN flag on the last. FILE_ANNOUNCE, FILE_LIST and CHUNK_DATA are blobs. A CHUNK_DATA blob carries no header info: the receiver knows which chunk it is from the earlier STORE_CHUNK / CHUNK_REQUEST that named the stream id. The reply to CHUNK_REQUEST is sent on the stream id given in the request.
 
 ## 4. Flags
 
@@ -80,6 +82,8 @@ A SYN packet with a sequence number outside the current receive window starts a 
 The receiver accepts sequence numbers in the range:
 
 `[expected, expected + 64)`
+
+- JOIN carries a random "session" number chosen at startup. A JOIN from a known peer with the same session is a duplicate (ignored); a different session means the peer restarted, so its old state is discarded.
 
 ## 6. Membership Discovery
 

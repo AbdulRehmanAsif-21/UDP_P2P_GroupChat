@@ -12,7 +12,7 @@ Packet format:
     Payload Len 2 bytes
     Payload     Variable (maximum 1024 bytes)
 """
-
+import json
 import struct
 from dataclasses import dataclass
 
@@ -50,7 +50,7 @@ LEAVE = 0x04
 
 CHAT = 0x10
 CHAT_PRIVATE = 0x11
-
+CHUNK_SIZE = 64 * 1024  # 64 KiB storage chunks
 FILE_ANNOUNCE = 0x20
 FILE_LIST = 0x21
 STORE_CHUNK = 0x22
@@ -59,7 +59,7 @@ CHUNK_REQUEST = 0x24
 CHUNK_DATA = 0x25
 CHUNK_ERROR = 0x26
 LOCATION_UPDATE = 0x27
-
+STREAM_CONTROL = 0
 ACK = 0xFE
 
 
@@ -194,3 +194,16 @@ def unpack_ack_payload(payload):
         raise ValueError("Invalid ACK payload")
 
     return struct.unpack("!I", payload)[0]
+
+
+
+def to_json(data):
+    """Serialize a Python object into JSON bytes."""
+    return json.dumps(data, separators=(",", ":")).encode("utf-8")
+
+
+def from_json(data):
+    """Deserialize JSON bytes into a Python object."""
+    if isinstance(data, bytes):
+        data = data.decode("utf-8")
+    return json.loads(data)
