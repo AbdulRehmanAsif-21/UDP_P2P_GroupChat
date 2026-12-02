@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-The application uses UDP for peer-to-peer communication. A custom protocol provides message identification, reliable delivery, acknowledgements, and file chunk transfer.
+The application uses UDP for peer-to-peer communication. A custom protocol provides message identification, reliable delivery, acknowledgements, peer discovery, and file chunk transfer.
 
 ## 2. Packet Format
 
@@ -81,21 +81,71 @@ The receiver accepts sequence numbers in the range:
 
 `[expected, expected + 64)`
 
-## 6. File Transfer
+## 6. Membership Discovery
 
-File data is divided into chunks of at most 1024 bytes.
+- JOIN is sent to `255.255.255.255` and `127.0.0.1` on every port of the agreed port range (default 5000-5010), or directly to `--bootstrap ip:port`.
+- JOIN is retried every second for up to 5 seconds.
+- Peer IDs must be unique.
+- HEARTBEAT messages are sent periodically to known peers.
+- A peer is considered dead after 4 seconds without a heartbeat.
+- LEAVE messages notify other peers when a peer exits gracefully.
 
-Each chunk is sent as a reliable packet.
+## 7. File Storage
 
-The final packet of a transfer carries the FIN flag.
+### File Identification and Manifests
 
-The receiver reassembles the packets in order and delivers the complete blob through the transport callback.
+- Each shared file is identified using its SHA-256 hash.
+- `file_id` = first 16 hex characters of the file's SHA-256 (so identical files get identical IDs on every peer).
+- Each file manifest contains:
+  - `file_id`: Unique file identifier.
+  - `name`: Original filename.
+  - `size`: Total file size in bytes.
+  - `chunk_size`: Maximum storage chunk size.
+  - `sha`: Full SHA-256 hash of the file.
+  - `chunks`: List of chunk indexes and their individual SHA-256 hashes.
+- FILE_ANNOUNCE distributes the file manifest to other peers.
 
-## 7. Unreachable Peers
+### Chunking and Verification
+
+- Files are divided into storage chunks of at most 64 KiB.
+- Each chunk has a sequential zero-based index.
+- Each chunk is identified by its SHA-256 hash.
+- Received chunks are verified against their manifest hashes before being accepted.
+- The complete file is verified against its full SHA-256 hash after reassembly.
+- File transfer packets carry at most 1024 bytes of payload. Large storage chunks are therefore transferred through multiple reliable packets.
+
+### Chunk Placement
+
+- Chunks are distributed across live peers using rendezvous hashing.
+- Every peer independently calculates the same chunk placement using peer IDs, file IDs, and chunk indexes.
+- The two highest-ranked peers are selected as the default holders of each chunk (`r = 2`).
+- A peer stores only its assigned chunks rather than the entire file.
+- When a new peer joins or an existing peer leaves, rendezvous hashing recalculates chunk placement.
+- Only chunks whose assigned holders change need to be redistributed.
+
+### Local Chunk Storage
+
+- Chunks are stored locally using the following directory structure:
+
+  `storage/<file_id>/<chunk_index>.bin`
+
+- Chunk writes use temporary files followed by atomic replacement to prevent partially written chunks.
+- Peers can check chunk availability, retrieve stored chunks, delete chunks, and calculate total local storage usage.
+
+## 8. File Transfer
+
+- File data is divided into storage chunks.
+- Each chunk is transferred through reliable packets containing at most 1024 bytes of payload.
+- Each chunk is verified using its SHA-256 hash.
+- The final packet of a transfer carries the FIN flag.
+- The receiver reassembles the packets in order and delivers the complete blob through the transport callback.
+- Once all chunks have been received, the complete file is verified against its manifest SHA-256 hash.
+
+## 9. Unreachable Peers
 
 If a reliable packet receives no acknowledgement after eight retransmissions, the peer is reported as unreachable through the `on_unreachable(addr)` callback.
 
-## 8. Protocol Validation
+## 10. Protocol Validation
 
 The receiver validates:
 
@@ -106,16 +156,3 @@ The receiver validates:
 - Total packet length.
 
 Invalid packets are rejected.
-## 6. Membership Discovery
-
-- JOIN is sent to 255.255.255.255 and 127.0.0.1 on every port of the agreed port range (default 5000-5010), or directly to --bootstrap ip:port.
-
-- JOIN is retried every second for up to 5 seconds.
-
-- Peer IDs must be unique.
-
-- HEARTBEAT messages are sent periodically to known peers.
-
-- A peer is considered dead after 4 seconds without a heartbeat.
-
-- LEAVE messages notify other peers when a peer exits gracefully.
