@@ -136,14 +136,14 @@ The receiver accepts sequence numbers in the range:
 - Chunk writes use temporary files followed by atomic replacement to prevent partially written chunks.
 - Peers can check chunk availability, retrieve stored chunks, delete chunks, and calculate total local storage usage.
 
-## 8. File Transfer
+## 8. Download
 
-- File data is divided into storage chunks.
-- Each chunk is transferred through reliable packets containing at most 1024 bytes of payload.
-- Each chunk is verified using its SHA-256 hash.
-- The final packet of a transfer carries the FIN flag.
-- The receiver reassembles the packets in order and delivers the complete blob through the transport callback.
-- Once all chunks have been received, the complete file is verified against its manifest SHA-256 hash.
+1. Chunks already in the local store are used first (verified by hash).
+2. For every other chunk, pick the live holder with the fewest requests in flight (at most 2 per holder) and send CHUNK_REQUEST with a free stream id. Different chunks go to different holders in parallel.
+3. The holder answers with a CHUNK_DATA blob on that stream, or CHUNK_ERROR.
+4. Every chunk is checked against its SHA-256 from the manifest. A bad copy is discarded and the chunk is requested from another holder.
+5. Chunks are written at their offset in <name>.part. When all are done, the whole-file SHA-256 is checked and the file is renamed.
+
 
 ## 9. Unreachable Peers
 
