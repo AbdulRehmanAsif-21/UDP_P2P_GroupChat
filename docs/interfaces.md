@@ -20,21 +20,20 @@ class ReliableTransport:
     def alloc_stream(self) -> int
 
     stats: dict
-```
-
 Callbacks:
 
-- `on_message(msg, addr)` — called for each in-order small message.
-- `on_blob(msg_type, sender_id, stream, data, addr)` — called when a blob is fully received.
-- `on_unreachable(addr)` — called after 8 failed retries.
+on_message(msg, addr) — called for each in-order small message.
+
+on_blob(msg_type, sender_id, stream, data, addr) — called when a blob is fully received.
+
+on_unreachable(addr) — called after 8 failed retries.
 
 Blob packets must be split into 1024-byte chunks, with FIN on the last packet.
 
 Statistics must include sent packets, retransmissions, ACKs, and bytes.
 
-## 2. membership.py (Tayyab)
-
-```python
+2. membership.py (Tayyab)
+Python
 class Membership:
     def __init__(self, my_id, port, name, transport, on_peer_joined, on_peer_dead)
     
@@ -48,19 +47,20 @@ class Membership:
 
     def live_ids(self) -> list[int]
     def addr_of(self, peer_id) -> (ip, port)
-```
-
 Responsibilities:
 
-- JOIN
-- JOIN_ACK
-- HEARTBEAT
-- LEAVE
-- Dead-peer detection
+JOIN
 
-## 3. storage.py (Abdul Rehman)
+JOIN_ACK
 
-```python
+HEARTBEAT
+
+LEAVE
+
+Dead-peer detection
+
+3. storage.py (Abdul Rehman)
+Python
 def make_manifest(path) -> dict
 
 def holders_for(file_id, chunk, live_ids, r=2) -> list
@@ -70,42 +70,38 @@ class ChunkStore:
     def get(self, file_id, chunk) -> bytes | None
     def has(self, file_id, chunk) -> bool
     def delete(self, file_id, chunk)
-
-class FileNode:
-    def __init__(self, my_id, transport, membership, store)
-
-    def share(self, path)
-
-    def handle(self, msg, addr)
-
-    manifests: dict
-    holders: dict
-```
-
 Manifest format:
 
-- file_id
-- name
-- size
-- chunk_size
-- sha
-- chunks containing index and SHA hash
+file_id
+
+name
+
+size
+
+chunk_size
+
+sha
+
+chunks containing index and SHA hash
 
 Use rendezvous hashing to determine the top replica holders.
 
-FileNode must handle:
-
-- FILE_ANNOUNCE
-- FILE_LIST
-- STORE_CHUNK
-- CHUNK_STORED
-- CHUNK_REQUEST
-- CHUNK_ERROR
-- LOCATION_UPDATE
-
-## 4. transfer.py (Tayyab)
-
-```python
+filenode.py  (Abdul Rehman)   [FileNode moved here from storage.py]
+Python
+class FileNode:
+    def __init__(self, my_id, transport, membership, store, r=2)
+    def share(self, path, progress=print) -> manifest      # blocking
+    def handle(self, msg, addr)          # STORE_CHUNK, CHUNK_STORED, CHUNK_REQUEST, CHUNK_ERROR, LOCATION_UPDATE
+    def on_blob(self, msg_type, sender, stream, data, addr) -> bool   # True if FileNode used it, False = not mine (give to Downloader)
+    def on_peer_joined(self, peer_id)    # sends FILE_LIST to the newcomer
+    def live_holders(self, file_id, chunk) -> list[int]    # holders that are alive (may include my own id)
+    def files(self) -> list[dict]        # [{"file_id","name","size","chunks"}]
+    def find(self, name_or_id) -> file_id or None
+    manifests: dict   # file_id -> manifest
+    holders: dict     # (file_id, chunk) -> [peer ids]
+    on_chunk_error = None   # set by Downloader: callback(file_id, chunk, sender_id)
+4. transfer.py (Tayyab)
+Python
 class Downloader:
     def __init__(self, my_id, transport, membership, filenode)
 
@@ -114,18 +110,18 @@ class Downloader:
     def on_blob(self, msg_type, sender_id, stream, data, addr)
 
     def on_peer_dead(self, peer_id)
-```
-
 Responsibilities:
 
-- Multi-source parallel downloads.
-- Chunk hash verification.
-- Failover.
-- Re-requesting chunks from alternative replicas.
+Multi-source parallel downloads.
 
-## 5. chat.py (Tayyab)
+Chunk hash verification.
 
-```python
+Failover.
+
+Re-requesting chunks from alternative replicas.
+
+5. chat.py (Tayyab)
+Python
 class Chat:
     def __init__(self, my_id, transport, membership)
 
@@ -133,10 +129,10 @@ class Chat:
     def send_private(self, to_id, text)
 
     def handle(self, msg, addr)
-```
-
 Responsibilities:
 
-- Group messaging.
-- Private messaging.
-- Display messages in `[name] text` format.
+Group messaging.
+
+Private messaging.
+
+Display messages in [name] text format.

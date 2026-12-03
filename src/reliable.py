@@ -32,7 +32,7 @@ TICK = 0.02
 
 MASK = 0xFFFFFFFF
 
-BLOB_TYPES = (P.CHUNK_DATA,)
+BLOB_TYPES = (P.CHUNK_DATA, P.FILE_ANNOUNCE, P.FILE_LIST)
 
 
 # ============================================================

@@ -1,6 +1,7 @@
 """Peer discovery and membership: JOIN, JOIN_ACK, HEARTBEAT, LEAVE."""
 
 import json
+import random
 import threading
 import time
 import traceback
@@ -49,6 +50,7 @@ class Membership:
         self._stop_event = threading.Event()
 
         self._running = False
+        self.session = random.getrandbits(32)   # changes every time this peer restarts
         self._threads = []
 
     # --------------------------------------------------
@@ -59,11 +61,7 @@ class Membership:
 
         self._start_threads()
 
-        payload = self._encode({
-            "id": self.my_id,
-            "port": self.port,
-            "name": self.name
-        })
+        payload = self._join_payload()
 
         end = time.monotonic() + timeout
 
@@ -188,6 +186,15 @@ class Membership:
     # INTERNAL HELPERS
     # --------------------------------------------------
 
+    def _join_payload(self):
+
+        return self._encode({
+            "id": self.my_id,
+            "port": self.port,
+            "name": self.name,
+            "session": self.session
+        })
+
     @staticmethod
     def _encode(data):
 
@@ -295,7 +302,8 @@ class Membership:
 
         return members
 
-    def _add(self, peer_id, ip, port, name):
+    def _add(self, peer_id, ip, port, name, session=None):
+        """Insert or refresh a member. Returns True if it is new or restarted."""
 
         if peer_id == self.my_id:
             return False
@@ -311,16 +319,26 @@ class Membership:
 
             old = self._members.get(peer_id)
 
+            restarted = (
+                old is not None
+                and session is not None
+                and old.get("session") is not None
+                and old["session"] != session
+            )
+
+            if old is not None and old["port"] == port and not restarted:
+
+                old["last_seen"] = time.monotonic()
+
+                if name:
+                    old["name"] = name
+
+                if session is not None:
+                    old["session"] = session
+
+                return False
+
             if old is not None:
-
-                if old["ip"] == ip and old["port"] == port:
-
-                    old["last_seen"] = time.monotonic()
-
-                    if name:
-                        old["name"] = name
-
-                    return False
 
                 old_addr = (
                     old["ip"],
@@ -332,14 +350,15 @@ class Membership:
                 "ip": ip,
                 "port": port,
                 "name": name or f"peer{peer_id}",
-                "last_seen": time.monotonic()
+                "last_seen": time.monotonic(),
+                "session": session
 
             }
 
         if old_addr:
             self.transport.forget_peer(old_addr)
 
-        return old is None
+        return old is None or restarted
 
     def _remove(self, peer_id):
 
@@ -394,7 +413,8 @@ class Membership:
             peer_id,
             addr[0],
             port,
-            info.get("name")
+            info.get("name"),
+            info.get("session")
         )
 
         response = self._encode({
@@ -428,13 +448,7 @@ class Membership:
 
             return
 
-        own_payload = self._encode({
-
-            "id": self.my_id,
-            "port": self.port,
-            "name": self.name
-
-        })
+        own_payload = self._join_payload()
 
         for member in info.get("members", []):
 
