@@ -39,6 +39,7 @@ class Downloader:
         self._job = None
         self._fh = None
         self.last_report = {}
+        self.fn.on_chunk_error = self.on_chunk_error     # holder said "I don't have it"
 
     # ---------------- public API ----------------
     def download(self, file_id, out_path, progress=print, timeout=120.0):
@@ -113,10 +114,15 @@ class Downloader:
         last = -1
         with self._cond:
             while len(job.done) < job.n:
-                if time.time() > end:
+                now = time.time()
+                if now > end:
                     progress("download timed out")
                     return False
-                self._schedule(job)
+                self._expire(job, now)
+                bad = self._schedule(job, now)
+                if bad is not None:
+                    progress(f"chunk {bad} has no working replica - giving up")
+                    return False
                 d = len(job.done)
                 if d != last and (d % step == 0 or d == job.n):
                     progress(f"{d}/{job.n} chunks")
@@ -124,7 +130,8 @@ class Downloader:
                 self._cond.wait(0.1)
         return True
 
-    def _schedule(self, job):
+    def _schedule(self, job, now):
+        """Request missing chunks. Returns the index of an unrecoverable chunk, else None."""
         load = {}
         for peer, _sid, _dl in job.inflight.values():
             load[peer] = load.get(peer, 0) + 1
@@ -134,19 +141,61 @@ class Downloader:
             if self._take_local(job, i):
                 continue
             cands = [h for h in self.fn.live_holders(job.fid, i) if h != self.my_id]
-            fresh = [h for h in cands if h not in job.tried.get(i, ())]
-            if cands and not fresh:
-                job.tried[i] = set()        # every holder gave a bad copy: try them again
-                fresh = cands
-            if not fresh:
+            if not cands:
+                since = job.no_source.setdefault(i, now)
+                if now - since > NO_SOURCE_GRACE:
+                    return i
                 continue
+            job.no_source.pop(i, None)
+            fresh = [h for h in cands if h not in job.tried.get(i, ())]
+            if not fresh:                    # every live holder failed once: next round
+                job.rounds[i] = job.rounds.get(i, 0) + 1
+                if job.rounds[i] > MAX_ROUNDS:
+                    return i
+                job.tried[i] = set()
+                fresh = cands
             best = min(fresh, key=lambda h: (load.get(h, 0), random.random()))
             if load.get(best, 0) >= PER_PEER:
                 continue
             if self._request(job, i, best):
                 load[best] = load.get(best, 0) + 1
+        return None
 
     # ---------------- helpers (always called with self._cond held) ----------------
+    def on_peer_dead(self, peer_id):
+        """Membership says this peer crashed or left: re-queue what it owed me."""
+        with self._cond:
+            job = self._job
+            if job is None:
+                return
+            for i, (peer, _sid, _dl) in list(job.inflight.items()):
+                if peer == peer_id:
+                    self._fail(job, i, peer)
+            self._cond.notify_all()
+
+    def on_chunk_error(self, file_id, chunk, sender):
+        with self._cond:
+            job = self._job
+            if job is None or job.fid != file_id:
+                return
+            cur = job.inflight.get(chunk)
+            if cur and cur[0] == sender:
+                self._fail(job, chunk, sender)
+                self._cond.notify_all()
+
+    def _expire(self, job, now):
+        for i, (peer, _sid, deadline) in list(job.inflight.items()):
+            if now > deadline:
+                self._fail(job, i, peer)
+
+    def _fail(self, job, i, peer):
+        """Forget this request and remember that this peer failed this chunk."""
+        entry = job.inflight.pop(i, None)
+        if entry:
+            job.by_stream.pop((entry[0], entry[1]), None)
+        job.tried.setdefault(i, set()).add(peer)
+        job.failovers += 1
+
     def _take_local(self, job, i):
         data = self.store.get(job.fid, i)
         if data is None:

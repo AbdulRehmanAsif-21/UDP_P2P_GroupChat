@@ -143,7 +143,7 @@ The receiver accepts sequence numbers in the range:
 3. The holder answers with a CHUNK_DATA blob on that stream, or CHUNK_ERROR.
 4. Every chunk is checked against its SHA-256 from the manifest. A bad copy is discarded and the chunk is requested from another holder.
 5. Chunks are written at their offset in <name>.part. When all are done, the whole-file SHA-256 is checked and the file is renamed.
-
+Failover: a request with no reply after 4 s, a CHUNK_ERROR, or the holder being declared dead makes the downloader re-request that chunk from another live holder. If a chunk has no live remote holder for 3 s, or every holder has failed it 3 times, the download fails and the partial file is deleted.
 
 ## 9. Unreachable Peers
 
