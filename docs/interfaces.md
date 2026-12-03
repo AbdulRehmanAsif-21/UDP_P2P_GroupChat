@@ -120,6 +120,8 @@ Failover.
 
 Re-requesting chunks from alternative replicas.
 
+last_report: dict   # {"file","ok","seconds","bytes","from":{peer_id:chunks},"failovers"}  (used for graphs)
+
 5. chat.py (Tayyab)
 Python
 class Chat:
