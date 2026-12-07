@@ -1,13 +1,18 @@
-"""FileNode: shares files, stores and serves chunks, keeps manifests + chunk table."""
+"""FileNode: shares files, stores and serves chunks, keeps manifests + chunk table,
+and keeps every chunk replicated on the right peers (re-replication, join takeover, hand-off)."""
 import threading
 import time
+import traceback
 
 import protocol as P
 import storage as S
 
 REPLICATION = 2
 BATCH = 4              # chunks in flight at once while sharing
+PUSH_BATCH = 8         # chunk pushes in flight at once while rebalancing
 STORE_TIMEOUT = 15.0   # seconds to wait for a batch of CHUNK_STORED
+SETTLE = 1.5           # wait this long after a membership change before rebalancing
+OPS_PER_MSG = 12       # chunk updates per LOCATION_UPDATE (keeps the packet under 1024 bytes)
 
 
 class FileNode:
@@ -24,6 +29,161 @@ class FileNode:
         self._cond = threading.Condition(self._lock)
         self._pending_store = {}   # (sender, stream) -> (file_id, chunk, sha)
         self._stored = {}          # (file_id, chunk) -> set(peer ids that confirmed)
+        self._pending_ops = {}     # file_id -> ops that arrived before the manifest
+        self._rb_event = threading.Event()
+        self._rb_lock = threading.Lock()
+        self._rb_at = 0.0
+        self._running = False
+
+    # ---------------- background rebalancing ----------------
+    def start(self):
+        if self._running:
+            return
+        self._running = True
+        threading.Thread(target=self._rebalance_loop, daemon=True).start()
+
+    def stop(self):
+        self._running = False
+
+    def request_rebalance(self):
+        self._rb_at = time.time()
+        self._rb_event.set()
+
+    def _rebalance_loop(self):
+        while self._running:
+            if not self._rb_event.wait(0.5):
+                continue
+            if time.time() - self._rb_at < SETTLE:   # let membership settle first
+                time.sleep(0.2)
+                continue
+            self._rb_event.clear()
+            try:
+                self.rebalance()
+            except Exception:
+                traceback.print_exc()
+
+    def rebalance(self):
+        with self._rb_lock:
+            for _ in range(2):          # pass 1 pushes copies, pass 2 drops surplus ones
+                if not self._rebalance_pass():
+                    break
+
+    def _rebalance_pass(self):
+        live = self.membership.live_ids()
+        live_set = set(live)
+        with self._lock:
+            sizes = {fid: len(m["chunks"]) for fid, m in self.manifests.items()}
+        jobs, drops = [], []
+        for fid, n in sizes.items():
+            for i in range(n):
+                with self._lock:
+                    cur = [h for h in self.holders.get((fid, i), []) if h in live_set]
+                if not cur:
+                    continue                       # nobody alive has it: nothing to copy from
+                desired = S.holders_for(fid, i, live, self.r)
+                missing = [d for d in desired if d not in cur]
+                if missing:
+                    if self.my_id == min(cur) and self.store.has(fid, i):
+                        jobs += [(d, fid, i) for d in missing]
+                elif self.my_id in cur and self.my_id not in desired:
+                    drops.append((fid, i))
+        changes = {}
+        for peer, fid, i in self._push_all(jobs):
+            self._note(changes, fid, i, "a", peer)
+        for fid, i in drops:
+            self.store.delete(fid, i)
+            self._note(changes, fid, i, "r", self.my_id)
+        self._publish_changes(changes)
+        return bool(jobs)
+
+    def hand_off(self, progress=print):
+        """Graceful leave: give my chunks to the peers that stay, then tell everyone."""
+        self._running = False
+        with self._rb_lock:                  # wait for a running rebalance to finish
+            others = [p for p in self.membership.live_ids() if p != self.my_id]
+            if not others:
+                return
+            other_set = set(others)
+            with self._lock:
+                sizes = {fid: len(m["chunks"]) for fid, m in self.manifests.items()}
+            jobs, mine = [], []
+            for fid, n in sizes.items():
+                for i in range(n):
+                    if not self.store.has(fid, i):
+                        continue
+                    mine.append((fid, i))
+                    with self._lock:
+                        cur = [h for h in self.holders.get((fid, i), []) if h in other_set]
+                    for d in S.holders_for(fid, i, others, self.r):
+                        if d not in cur:
+                            jobs.append((d, fid, i))
+            if not mine:
+                return
+            progress(f"handing {len(mine)} chunks over to the remaining peers...")
+            changes = {}
+            for peer, fid, i in self._push_all(jobs):
+                self._note(changes, fid, i, "a", peer)
+            for fid, i in mine:
+                self._note(changes, fid, i, "r", self.my_id)
+            self._publish_changes(changes)
+            time.sleep(0.5)                  # let the reliable layer deliver the updates
+            progress("hand-off complete")
+
+    # ---------------- pushing chunks / publishing table changes ----------------
+    def _push_all(self, jobs):
+        """jobs = [(peer, file_id, chunk)]. Returns the ones the peer confirmed."""
+        confirmed = []
+        for s in range(0, len(jobs), PUSH_BATCH):
+            part = jobs[s:s + PUSH_BATCH]
+            with self._lock:
+                for peer, fid, i in part:       # forget old confirmations
+                    self._stored.get((fid, i), set()).discard(peer)
+            expected = {}
+            for peer, fid, i in part:
+                data = self.store.get(fid, i)
+                if data is None:
+                    continue
+                sha = self.manifests[fid]["chunks"][i]["sha"]
+                if self._push_chunk(peer, fid, i, sha, data):
+                    expected.setdefault((fid, i), set()).add(peer)
+            missing = self._wait_stored(expected, STORE_TIMEOUT)
+            for key, peers in expected.items():
+                for p in peers - missing.get(key, set()):
+                    confirmed.append((p, key[0], key[1]))
+        return confirmed
+
+    @staticmethod
+    def _note(changes, fid, i, kind, peer):
+        changes.setdefault(fid, {}).setdefault(i, {"a": [], "r": []})[kind].append(peer)
+
+    def _publish_changes(self, changes):
+        for fid, per in changes.items():
+            self._publish(fid, [{"c": i, "a": v["a"], "r": v["r"]}
+                                for i, v in sorted(per.items())])
+
+    def _publish(self, fid, ops):
+        """Apply table changes locally and tell every other peer."""
+        self._apply_ops(fid, ops)
+        peers = [p for p in self.membership.live_ids() if p != self.my_id]
+        for s in range(0, len(ops), OPS_PER_MSG):
+            payload = P.to_json({"file_id": fid, "ops": ops[s:s + OPS_PER_MSG]})
+            for pid in peers:
+                try:
+                    addr = self.membership.addr_of(pid)
+                except KeyError:
+                    continue
+                self.transport.send(addr, P.LOCATION_UPDATE, payload)
+
+    def _apply_ops(self, fid, ops):
+        with self._lock:
+            for op in ops:
+                cur = self.holders.setdefault((fid, op["c"]), [])
+                for p in op.get("a", []):
+                    if p not in cur:
+                        cur.append(p)
+                for p in op.get("r", []):
+                    if p in cur:
+                        cur.remove(p)
 
     # ---------------- sharing a file ----------------
     def share(self, path, progress=print):
@@ -114,6 +274,9 @@ class FileNode:
             self.manifests[fid] = {k: v for k, v in ann.items() if k != "holders"}
             for i, hs in enumerate(ann.get("holders", [])):
                 self.holders[(fid, i)] = list(hs)
+            pending = self._pending_ops.pop(fid, [])
+            if pending:                          # updates that beat the manifest here
+                self._apply_ops(fid, pending)
 
     def _announce_of(self, fid):
         ann = dict(self.manifests[fid])
@@ -158,8 +321,13 @@ class FileNode:
             if cb:
                 cb(info["file_id"], info["chunk"], msg.sender_id)
         elif msg.msg_type == P.LOCATION_UPDATE:
+            fid = info["file_id"]
             with self._lock:
-                self.holders[(info["file_id"], info["chunk"])] = list(info["holders"])
+                if fid in self.manifests:
+                    self._apply_ops(fid, info["ops"])
+                else:
+                    self._pending_ops.setdefault(fid, []).extend(info["ops"])
+            self.request_rebalance()             # maybe I am now a surplus holder
 
     def _serve(self, info, addr):
         data = self.store.get(info["file_id"], info["chunk"])
@@ -194,7 +362,8 @@ class FileNode:
         return False
 
     def on_peer_joined(self, peer_id):
-        """Only the lowest-id existing peer answers a newcomer, so it gets one FILE_LIST."""
+        """The lowest-id existing peer sends the newcomer the file list; everyone rebalances."""
+        self.request_rebalance()
         others = [x for x in self.membership.live_ids() if x != peer_id]
         if not others or self.my_id != min(others):
             return
@@ -202,3 +371,6 @@ class FileNode:
             files = [self._announce_of(fid) for fid in self.manifests]
         if files:
             self._send_blob_to(peer_id, P.FILE_LIST, P.to_json({"files": files}))
+
+    def on_peer_dead(self, peer_id):
+        self.request_rebalance()

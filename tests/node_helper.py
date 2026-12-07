@@ -13,7 +13,7 @@ from transfer import Downloader
 from helpers import wait_until
 
 
-def make_node(pid, port, root, port_range):
+def make_node(pid, port, root, port_range, rebalance=False):
     ref = SimpleNamespace()
 
     def on_message(msg, addr):
@@ -28,8 +28,8 @@ def make_node(pid, port, root, port_range):
             ref.fn.on_blob(mt, sender, stream, data, addr)
 
     def peer_dead(pid_):
-        if hasattr(ref.dl, "on_peer_dead"):      # added in PR8
-            ref.dl.on_peer_dead(pid_)
+        ref.dl.on_peer_dead(pid_)
+        ref.fn.on_peer_dead(pid_)
 
     t = ReliableTransport(pid, port, on_message, on_blob,
                           lambda a: ref.mem.peer_unreachable(a))
@@ -39,13 +39,15 @@ def make_node(pid, port, root, port_range):
     ref.fn = FileNode(pid, t, ref.mem, S.ChunkStore(os.path.join(root, f"store{pid}")))
     ref.dl = Downloader(pid, t, ref.mem, ref.fn)
     t.start()
+    if rebalance:
+        ref.fn.start()
     return SimpleNamespace(t=t, mem=ref.mem, fn=ref.fn, dl=ref.dl)
 
 
-def join_all(root, ids, base):
+def join_all(root, ids, base, rebalance=False):
     """Start one node per id on port base+id and wait until everyone sees everyone."""
     pr = range(base, base + 8)
-    nodes = {i: make_node(i, base + i, root, pr) for i in ids}
+    nodes = {i: make_node(i, base + i, root, pr, rebalance) for i in ids}
     nodes[ids[0]].mem.join(timeout=1.0)
     for i in ids[1:]:
         assert nodes[i].mem.join(timeout=5.0)
@@ -56,6 +58,7 @@ def join_all(root, ids, base):
 
 def stop_all(nodes):
     for n in nodes.values():
+        n.fn.stop()
         n.mem.stop()
         n.t.stop()
 

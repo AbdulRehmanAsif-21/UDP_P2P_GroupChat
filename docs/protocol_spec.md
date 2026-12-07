@@ -39,7 +39,7 @@ All multi-byte header fields use network byte order (big-endian).
 | 0x24 | CHUNK_REQUEST | No | Request a file chunk |
 | 0x25 | CHUNK_DATA | Yes | Transfer file chunk data |
 | 0x26 | CHUNK_ERROR | No | Report a chunk error |
-| 0x27 | LOCATION_UPDATE | No | Update chunk locations |
+| 0x27 | LOCATION_UPDATE | No | Chunk table update: {"file_id", "ops":[{"c": chunk, "a":[peer ids that now hold it], "r":[peer ids that no longer hold it]}]}, at most 12 ops per packet |
 | 0xFE | ACK | No | Acknowledge reliable packet |
 
 Blob = a message larger than 1024 bytes, sent as consecutive packets on one stream, FIN flag on the last. FILE_ANNOUNCE, FILE_LIST and CHUNK_DATA are blobs. A CHUNK_DATA blob carries no header info: the receiver knows which chunk it is from the earlier STORE_CHUNK / CHUNK_REQUEST that named the stream id. The reply to CHUNK_REQUEST is sent on the stream id given in the request.
@@ -135,6 +135,14 @@ The receiver accepts sequence numbers in the range:
 
 - Chunk writes use temporary files followed by atomic replacement to prevent partially written chunks.
 - Peers can check chunk availability, retrieve stored chunks, delete chunks, and calculate total local storage usage.
+
+### Rebalancing (re-replication, join takeover, hand-off)
+
+- 1.5 s after any membership change (join, leave, crash) or LOCATION_UPDATE, every peer compares, for each chunk, the live holders in its table with the desired holders (rendezvous ranking over live peers).
+- Missing holders: the lowest-ID live holder that has the chunk sends it (STORE_CHUNK + CHUNK_DATA) and, after CHUNK_STORED, broadcasts LOCATION_UPDATE with "a" = new holders.
+- Surplus holders: a peer that holds a chunk it is no longer ranked for deletes it only when every desired holder is already in its table, then broadcasts "r" = [itself].
+- Hand-off: on /quit a peer first pushes each chunk it holds to the peers that will need it once it is gone, broadcasts the updates, and only then sends LEAVE (same stream, so the order is kept).
+- A peer that receives a LOCATION_UPDATE for a file it does not know yet keeps the ops and applies them when the manifest arrives.
 
 ## 8. Download
 
