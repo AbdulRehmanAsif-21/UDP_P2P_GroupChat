@@ -160,3 +160,9 @@ The receiver validates:
 - Total packet length.
 
 Invalid packets are rejected.
+
+## 11. Peer program and commands
+
+Run: `python3 src/peer.py --id N [--port P] [--name NAME] [--bootstrap IP:PORT] [--port-range A-B] [--loss X] [--data-dir DIR]`
+
+Commands: plain text = group chat; /msg ID TEXT; /peers; /share PATH; /files; /download NAME|ID [OUTFILE]; /chunks; /stats; /loss X; /crash (simulated crash, no LEAVE sent); /quit (graceful leave).
