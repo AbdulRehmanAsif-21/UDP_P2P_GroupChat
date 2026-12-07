@@ -259,7 +259,7 @@ def shutdown(app):
     out("leaving the group...")
     if hasattr(app.fn, "hand_off"):                 # hand chunks over first (PR10)
         try:
-            app.fn.hand_off()
+            app.fn.hand_off(progress=out)
         except Exception as e:
             out(f"hand-off failed: {e}")
     app.mem.leave()
@@ -274,6 +274,7 @@ def main():
         print(f"cannot open UDP port {args.port}: {e}")
         sys.exit(1)
     app.t.start()
+    app.fn.start()
     out(f"peer '{args.name}' (id {args.id}) on UDP port {args.port}, data in {args.data_dir}")
     if not args.bootstrap_addr and args.port not in args.port_range:
         out("warning: this port is outside --port-range, so other peers cannot find you by broadcast")
