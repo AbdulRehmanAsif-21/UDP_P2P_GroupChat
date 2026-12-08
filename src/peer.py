@@ -5,6 +5,7 @@ import shlex
 import sys
 import threading
 from types import SimpleNamespace
+from stats import StatsLogger
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import protocol as P
@@ -60,6 +61,8 @@ def parse_args():
                     help="ports probed by broadcast discovery (same on all peers)")
     ap.add_argument("--loss", type=float, default=0.0, help="simulated packet loss 0-1")
     ap.add_argument("--data-dir", help="where chunks and downloads are kept (default data/peer<id>)")
+    ap.add_argument("--stats", action="store_true",
+                    help="write <data-dir>/stats.csv and downloads.csv")
     args = ap.parse_args()
     if not 1 <= args.id <= 65535:
         ap.error("--id must be 1-65535")
@@ -189,6 +192,8 @@ def cmd_download(app, rest):
 
     def work():
         ok = app.dl.download(fid, dest, progress=out)
+        if getattr(app, "stats", None):
+            app.stats.log_download(app.dl.last_report)
         out(f"saved to {dest}" if ok else "download FAILED")
     background(work)
 
@@ -256,6 +261,8 @@ def repl(app):
 
 
 def shutdown(app):
+    if getattr(app, "stats", None):
+        app.stats.stop()
     out("leaving the group...")
     if hasattr(app.fn, "hand_off"):                 # hand chunks over first (PR10)
         try:
@@ -275,6 +282,10 @@ def main():
         sys.exit(1)
     app.t.start()
     app.fn.start()
+    app.stats = None
+    if args.stats:
+        app.stats = StatsLogger(args.data_dir, app.t, app.mem, app.store)
+        app.stats.start()
     out(f"peer '{args.name}' (id {args.id}) on UDP port {args.port}, data in {args.data_dir}")
     if not args.bootstrap_addr and args.port not in args.port_range:
         out("warning: this port is outside --port-range, so other peers cannot find you by broadcast")

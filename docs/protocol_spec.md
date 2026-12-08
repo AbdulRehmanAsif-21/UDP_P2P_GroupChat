@@ -173,4 +173,7 @@ Invalid packets are rejected.
 
 Run: `python3 src/peer.py --id N [--port P] [--name NAME] [--bootstrap IP:PORT] [--port-range A-B] [--loss X] [--data-dir DIR]`
 
+[--stats]
+`--stats` writes `<data-dir>/stats.csv` (one row per second: time, live peers, stored bytes, transport counters) and `<data-dir>/downloads.csv` (one row per finished download).
+
 Commands: plain text = group chat; /msg ID TEXT; /peers; /share PATH; /files; /download NAME|ID [OUTFILE]; /chunks; /stats; /loss X; /crash (simulated crash, no LEAVE sent); /quit (graceful leave).
