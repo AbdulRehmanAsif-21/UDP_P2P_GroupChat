@@ -33,7 +33,7 @@ sequenceDiagram
     participant A as Peer A (lowest id)
     participant B as Peer B
     D->>A: JOIN (unreliable, repeated every second until answered, random session id)
-    A-->>D: JOIN_ACK (reliable, member list A and B)
+    A-->>D: JOIN_ACK (unreliable, member list A and B)
     Note over D: D now knows B from A's list
     D->>B: JOIN (D introduces itself)
     B-->>D: JOIN_ACK (member list)
