@@ -1,0 +1,7 @@
+trial,condition,delivered,expected,median_ms,p95_ms,max_ms,file_MBps
+1,idle,300,300,12.31,22.38,36.04,0.0
+1,under file transfer,300,300,21.34,53.66,108.17,2.31
+2,idle,300,300,12.37,21.74,30.18,0.0
+2,under file transfer,300,300,20.25,44.21,86.66,2.32
+3,idle,300,300,12.43,22.38,24.13,0.0
+3,under file transfer,300,300,22.17,51.46,78.51,2.29
