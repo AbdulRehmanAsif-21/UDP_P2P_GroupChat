@@ -1,1 +1,6 @@
 data/
+demo_files/
+__pycache__/
+*.pyc
+*_backup.py
+*.part
